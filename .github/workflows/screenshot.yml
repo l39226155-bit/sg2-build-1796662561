@@ -1,0 +1,63 @@
+name: sg2 screen check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshot:
+    name: Home screen screenshot
+    runs-on: macos-15-intel
+    steps:
+      - name: Check out private source
+        uses: actions/checkout@v4
+        with:
+          repository: l39226155-bit/melo-sound-library
+          ref: screenguard
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          path: source
+          persist-credentials: false
+
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Build for simulator
+        working-directory: source
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project SCREENGUARD/ScreenGuard.xcodeproj \
+            -scheme sg2 \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Launch and capture
+        working-directory: source
+        run: |
+          set -euo pipefail
+          UDID="$(python3 SCREENGUARD/tools/pick-simulator.py)"
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          APP="$(find build/DerivedData/Build/Products/Debug-iphonesimulator -maxdepth 1 -name 'sg2.app' | head -n 1)"
+          test -n "$APP" || { echo "::error::No simulator app was produced"; exit 1; }
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.screenguard.sg2
+          sleep 6
+          mkdir -p build/screenshots
+          xcrun simctl io "$UDID" screenshot build/screenshots/home.png
+
+      - name: Upload screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: sg2-screenshot
+          path: source/build/screenshots/home.png
+          retention-days: 1
