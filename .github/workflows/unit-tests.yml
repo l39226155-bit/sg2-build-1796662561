@@ -1,0 +1,63 @@
+name: sg2 unit tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests only
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - name: Check out private source
+        uses: actions/checkout@v4
+        with:
+          repository: l39226155-bit/melo-sound-library
+          ref: screenguard
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          path: source
+          persist-credentials: false
+
+      - name: Show Xcode and simulators
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available | head -20
+
+      - name: Build for testing
+        working-directory: source
+        run: |
+          set -euo pipefail
+          perl -e 'alarm shift; exec @ARGV' 900 xcodebuild build-for-testing \
+            -project SCREENGUARD/ScreenGuard.xcodeproj \
+            -scheme sg2 \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData
+
+      - name: Run unit tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          UDID="$(python3 SCREENGUARD/tools/pick-simulator.py)"
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          rm -rf build/unit.xcresult
+          perl -e 'alarm shift; exec @ARGV' 600 xcodebuild test-without-building \
+            -project SCREENGUARD/ScreenGuard.xcodeproj \
+            -scheme sg2 \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath build/unit.xcresult \
+            -only-testing:sg2Tests
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sg2-unit-tests
+          if-no-files-found: warn
+          path: source/build/unit.xcresult
+          retention-days: 2
