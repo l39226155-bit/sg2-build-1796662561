@@ -9,7 +9,7 @@ permissions:
 jobs:
   ipa:
     name: Unsigned Release IPA
-    runs-on: macos-13
+    runs-on: macos-15-intel
     steps:
       - name: Check out private source
         uses: actions/checkout@v4
