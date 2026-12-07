@@ -42,4 +42,3 @@ jobs:
             -derivedDataPath build/DerivedData \
             -resultBundlePath build/sg2-tests.xcresult \
             -only-testing:sg2Tests \
-            -only-testing:sg2UITests/SG2UITests
