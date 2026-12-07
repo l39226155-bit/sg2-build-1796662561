@@ -10,6 +10,7 @@ jobs:
   tests:
     name: Unit and UI tests
     runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - name: Check out private source
         uses: actions/checkout@v4
@@ -20,14 +21,23 @@ jobs:
           path: source
           persist-credentials: false
 
-      - name: Show Xcode
+      - name: Show Xcode and simulators
         run: |
-          DEVELOPER_DIR="$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
-          echo "Trying $DEVELOPER_DIR"
-          xcode-select -s "$DEVELOPER_DIR" 2>/dev/null || true
           xcodebuild -version
+          echo "--- available simulators ---"
+          xcrun simctl list devices available | head -40
 
-      - name: Run unit and UI tests
+      - name: Build for testing
+        working-directory: source
+        run: |
+          set -euo pipefail
+          perl -e 'alarm shift; exec @ARGV' 1200 xcodebuild build-for-testing \
+            -project SCREENGUARD/ScreenGuard.xcodeproj \
+            -scheme sg2 \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData
+
+      - name: Run unit tests
         working-directory: source
         run: |
           set -euo pipefail
@@ -35,14 +45,28 @@ jobs:
           echo "Simulator: $UDID"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
-          rm -rf build/sg2-tests.xcresult
-          xcodebuild test \
+          rm -rf build/unit.xcresult
+          perl -e 'alarm shift; exec @ARGV' 900 xcodebuild test-without-building \
             -project SCREENGUARD/ScreenGuard.xcodeproj \
             -scheme sg2 \
             -destination "platform=iOS Simulator,id=$UDID" \
             -derivedDataPath build/DerivedData \
-            -resultBundlePath build/sg2-tests.xcresult \
-            -only-testing:sg2Tests \
+            -resultBundlePath build/unit.xcresult \
+            -only-testing:sg2Tests
+
+      - name: Run UI tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          UDID="$(python3 SCREENGUARD/tools/pick-simulator.py)"
+          echo "Simulator: $UDID"
+          rm -rf build/ui.xcresult
+          perl -e 'alarm shift; exec @ARGV' 1200 xcodebuild test-without-building \
+            -project SCREENGUARD/ScreenGuard.xcodeproj \
+            -scheme sg2 \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath build/ui.xcresult \
             -only-testing:sg2UITests
 
       - name: Export screenshots
@@ -50,7 +74,12 @@ jobs:
         working-directory: source
         run: |
           mkdir -p build/attachments
-          xcrun xcresulttool export attachments --path build/sg2-tests.xcresult --output-path build/attachments || true
+          for bundle in unit ui; do
+            if [ -d "build/$bundle.xcresult" ]; then
+              mkdir -p "build/attachments/$bundle"
+              xcrun xcresulttool export attachments --path "build/$bundle.xcresult" --output-path "build/attachments/$bundle" || true
+            fi
+          done
           ls -R build/attachments || true
 
       - name: Upload test results
@@ -60,6 +89,7 @@ jobs:
           name: sg2-tests
           if-no-files-found: warn
           path: |
-            source/build/sg2-tests.xcresult
+            source/build/unit.xcresult
+            source/build/ui.xcresult
             source/build/attachments
           retention-days: 3
