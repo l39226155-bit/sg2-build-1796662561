@@ -20,13 +20,14 @@ jobs:
           path: source
           persist-credentials: false
 
-      - name: Select newest stable Xcode
+      - name: Show Xcode
         run: |
-          set -euo pipefail
-          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          DEVELOPER_DIR="$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          echo "Trying $DEVELOPER_DIR"
+          xcode-select -s "$DEVELOPER_DIR" 2>/dev/null || true
           xcodebuild -version
 
-      - name: Run capture rules and lifecycle UI tests
+      - name: Run unit and UI tests
         working-directory: source
         run: |
           set -euo pipefail
@@ -42,3 +43,23 @@ jobs:
             -derivedDataPath build/DerivedData \
             -resultBundlePath build/sg2-tests.xcresult \
             -only-testing:sg2Tests \
+            -only-testing:sg2UITests
+
+      - name: Export screenshots
+        if: always()
+        working-directory: source
+        run: |
+          mkdir -p build/attachments
+          xcrun xcresulttool export attachments --path build/sg2-tests.xcresult --output-path build/attachments || true
+          ls -R build/attachments || true
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sg2-tests
+          if-no-files-found: warn
+          path: |
+            source/build/sg2-tests.xcresult
+            source/build/attachments
+          retention-days: 3
