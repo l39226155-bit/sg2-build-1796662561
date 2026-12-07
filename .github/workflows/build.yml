@@ -1,0 +1,108 @@
+name: sg2 public wrapper build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    name: Unsigned Release IPA
+    runs-on: macos-15
+    steps:
+      - name: Check out private source
+        uses: actions/checkout@v4
+        with:
+          repository: l39226155-bit/melo-sound-library
+          ref: screenguard
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          path: source
+          persist-credentials: false
+
+      - name: Select newest stable Xcode
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          xcodebuild -version
+
+      - name: Build Release without signing
+        working-directory: source
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project SCREENGUARD/ScreenGuard.xcodeproj \
+            -scheme sg2 \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Verify and package
+        working-directory: source
+        run: |
+          set -euo pipefail
+          APP="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name 'sg2.app' | head -n 1)"
+          test -n "$APP" || { echo "::error::No sg2.app was produced"; exit 1; }
+          test -f "$APP/sg2" || { echo "::error::App binary missing"; exit 1; }
+          test -f "$APP/Assets.car" || { echo "::error::Compiled asset catalog missing"; exit 1; }
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist"
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          ( cd build && zip -qry sg2.ipa Payload && rm -rf Payload )
+          shasum -a 256 build/sg2.ipa | tee build/sg2.ipa.sha256
+          unzip -p build/sg2.ipa Payload/sg2.app/sg2 > /tmp/sg2-binary
+          file /tmp/sg2-binary
+          case "$(file /tmp/sg2-binary)" in
+            *arm64*) echo "OK: arm64 binary present" ;;
+            *) echo "::error::The app binary is not arm64"; exit 1 ;;
+          esac
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: sg2-ipa
+          path: source/build/sg2.ipa
+          retention-days: 1
+
+  tests:
+    name: Unit and UI tests
+    runs-on: macos-15
+    steps:
+      - name: Check out private source
+        uses: actions/checkout@v4
+        with:
+          repository: l39226155-bit/melo-sound-library
+          ref: screenguard
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          path: source
+          persist-credentials: false
+
+      - name: Select newest stable Xcode
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          xcodebuild -version
+
+      - name: Run capture rules and lifecycle UI tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          UDID="$(python3 SCREENGUARD/tools/pick-simulator.py)"
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          rm -rf build/sg2-tests.xcresult
+          xcodebuild test \
+            -project SCREENGUARD/ScreenGuard.xcodeproj \
+            -scheme sg2 \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath build/sg2-tests.xcresult \
+            -only-testing:sg2Tests \
+            -only-testing:sg2UITests/SG2UITests
