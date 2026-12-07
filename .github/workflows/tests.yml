@@ -1,0 +1,45 @@
+name: sg2 public wrapper tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Unit and UI tests
+    runs-on: macos-15-intel
+    steps:
+      - name: Check out private source
+        uses: actions/checkout@v4
+        with:
+          repository: l39226155-bit/melo-sound-library
+          ref: screenguard
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          path: source
+          persist-credentials: false
+
+      - name: Select newest stable Xcode
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          xcodebuild -version
+
+      - name: Run capture rules and lifecycle UI tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          UDID="$(python3 SCREENGUARD/tools/pick-simulator.py)"
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          rm -rf build/sg2-tests.xcresult
+          xcodebuild test \
+            -project SCREENGUARD/ScreenGuard.xcodeproj \
+            -scheme sg2 \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath build/sg2-tests.xcresult \
+            -only-testing:sg2Tests \
+            -only-testing:sg2UITests/SG2UITests
